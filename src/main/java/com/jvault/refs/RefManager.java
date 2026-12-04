@@ -1,0 +1,150 @@
+package com.jvault.refs;
+
+import com.jvault.repository.Repository;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.List;
+import java.util.stream.Stream;
+
+public class RefManager {
+    private final Repository repository;
+
+    public RefManager(Repository repository) {
+        this.repository = repository;
+    }
+
+    /**
+     * Reads raw HEAD content (e.g. "ref: refs/heads/main" or a raw commit hash).
+     */
+    public String readHead() throws IOException {
+        return Files.readString(repository.getHeadFile(), StandardCharsets.UTF_8).trim();
+    }
+
+    /**
+     * Updates HEAD to point symbolically to a branch (e.g. "refs/heads/feature").
+     */
+    public void updateHeadToBranch(String branchName) throws IOException {
+        Files.writeString(
+                repository.getHeadFile(),
+                "ref: refs/heads/" + branchName + System.lineSeparator(),
+                StandardCharsets.UTF_8
+        );
+    }
+
+    /**
+     * Updates HEAD directly to a commit hash (detached HEAD state).
+     */
+    public void updateHeadDetached(String commitHash) throws IOException {
+        Files.writeString(
+                repository.getHeadFile(),
+                commitHash + System.lineSeparator(),
+                StandardCharsets.UTF_8
+        );
+    }
+
+    /**
+     * Returns the current branch name if HEAD is symbolic, or null if detached.
+     */
+    public String getCurrentBranchName() throws IOException {
+        String head = readHead();
+        if (head.startsWith("ref: refs/heads/")) {
+            return head.substring("ref: refs/heads/".length()).trim();
+        }
+        return null;
+    }
+
+    /**
+     * Resolves HEAD to the current commit hash (returns null if no commits exist yet).
+     */
+    public String getHeadCommitHash() throws IOException {
+        String head = readHead();
+        if (head.startsWith("ref: ")) {
+            Path refFile = repository.getJvaultDir().resolve(head.substring(5).trim());
+            return readBranchHash(refFile);
+        }
+        return head.isEmpty() ? null : head;
+    }
+
+    /**
+     * Reads the commit hash stored in a specific branch file.
+     */
+    public String getBranchCommitHash(String branchName) throws IOException {
+        Path branchFile = repository.getHeadsDir().resolve(branchName);
+        if (!Files.exists(branchFile)) {
+            throw new IOException("Branch '" + branchName + "' does not exist.");
+        }
+        return readBranchHash(branchFile);
+    }
+    public boolean branchExists(String branchName) {
+        if (branchName == null || branchName.isBlank()) {
+            return false;
+        }
+        Path branchFile = repository.getHeadsDir().resolve(branchName);
+        return Files.exists(branchFile) && Files.isRegularFile(branchFile);
+    }
+
+    private String readBranchHash(Path branchFile) throws IOException {
+        if (!Files.exists(branchFile)) {
+            return null;
+        }
+        String hash = Files.readString(branchFile, StandardCharsets.UTF_8).trim();
+        return hash.isEmpty() ? null : hash;
+    }
+
+    /**
+     * Creates a new branch pointing to the current HEAD commit.
+     */
+    public void createBranch(String branchName) throws IOException {
+        if (branchName == null || branchName.isBlank() || branchName.contains(" ") || branchName.contains("..")) {
+            throw new IllegalArgumentException("Invalid branch name: '" + branchName + "'");
+        }
+
+        String currentCommitHash = getHeadCommitHash();
+        if (currentCommitHash == null) {
+            throw new IllegalStateException("Cannot create branch '" + branchName + "': no commits exist yet.");
+        }
+
+        Path branchFile = repository.getHeadsDir().resolve(branchName);
+        if (Files.exists(branchFile)) {
+            throw new IllegalStateException("A branch named '" + branchName + "' already exists.");
+        }
+
+        Files.createDirectories(branchFile.getParent());
+        Files.writeString(branchFile, currentCommitHash + System.lineSeparator(), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Lists all branch names in .jvault/refs/heads/ sorted alphabetically.
+     */
+    public List<String> listBranches() throws IOException {
+        Path headsDir = repository.getHeadsDir();
+        if (!Files.exists(headsDir)) {
+            return Collections.emptyList();
+        }
+        try (Stream<Path> walk = Files.walk(headsDir)) {
+            return walk
+                    .filter(Files::isRegularFile)
+                    .map(path -> headsDir.relativize(path).toString().replace("\\", "/"))
+                    .sorted()
+                    .toList();
+        }
+    }
+
+    /**
+     * Updates the branch referenced by HEAD to point to the new commit hash.
+     */
+    public void updateCurrentBranchCommit(String commitHash) throws IOException {
+        String head = readHead();
+        if (head.startsWith("ref: ")) {
+            Path branchFile = repository.getJvaultDir().resolve(head.substring(5).trim());
+            Files.createDirectories(branchFile.getParent());
+            Files.writeString(branchFile, commitHash + System.lineSeparator(), StandardCharsets.UTF_8);
+        } else {
+            updateHeadDetached(commitHash);
+        }
+    }
+}
