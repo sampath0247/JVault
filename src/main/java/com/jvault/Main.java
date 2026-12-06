@@ -30,6 +30,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import com.jvault.commands.CheckoutCommand;
 import com.jvault.commands.DiffCommand;
+import com.jvault.commands.RmCommand;
 
 public class Main {
     public static void main(String[] args) {
@@ -42,6 +43,14 @@ public class Main {
 
         try {
             switch (command) {
+                case "rm" -> {
+                    if (args.length < 2) {
+                        System.err.println("Usage: jvault rm <file>...");
+                        return;
+                    }
+                    List<String> targets = Arrays.asList(args).subList(1, args.length);
+                    new RmCommand().execute(targets);
+                }
                 case "diff" -> new DiffCommand().execute(args);
                 case "checkout" -> {
                     if (args.length < 2) {

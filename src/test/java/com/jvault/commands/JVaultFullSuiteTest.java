@@ -172,5 +172,35 @@ class JVaultFullSuiteTest {
         assertNotEquals(commit2, commit3);
         assertEquals(commit2, refManager.getBranchCommitHash("main"));
     }
+    @Test
+    void testRmStagesDeletionAndCheckoutRestoresFile() throws Exception {
+        new InitCommand().execute();
+        Repository repo = Repository.current();
+        RefManager refManager = new RefManager(repo);
+
+        // 1. Create and commit keep.txt and note.txt
+        Files.writeString(tempDir.resolve("keep.txt"), "keep\n");
+        Files.writeString(tempDir.resolve("note.txt"), "hello\n");
+        new AddCommand().execute(List.of("keep.txt", "note.txt"));
+        new CommitCommand().execute("Add note");
+        String commitWithNote = refManager.getHeadCommitHash();
+
+        // 2. Remove note.txt via jvault rm and commit deletion
+        new RmCommand().execute(List.of("note.txt"));
+        assertFalse(Files.exists(tempDir.resolve("note.txt")));
+
+        new CommitCommand().execute("Remove note");
+        String commitWithoutNote = refManager.getHeadCommitHash();
+        assertNotEquals(commitWithNote, commitWithoutNote);
+
+        // 3. Checkout between both commits verifies note.txt restores and removes cleanly
+        new CheckoutCommand().execute(commitWithNote);
+        assertTrue(Files.exists(tempDir.resolve("note.txt")));
+        assertEquals("hello\n", Files.readString(tempDir.resolve("note.txt")));
+
+        new CheckoutCommand().execute(commitWithoutNote);
+        assertFalse(Files.exists(tempDir.resolve("note.txt")));
+        assertTrue(Files.exists(tempDir.resolve("keep.txt")));
+    }
 
 }

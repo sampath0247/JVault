@@ -46,4 +46,13 @@ public class IndexManager {
         index.put(normalizedPath, blobHash);
         save(index);
     }
+    /**
+     * Removes a file entry from the staging index and persists it.
+     */
+    public void unstageFile(String relativePath) throws IOException {
+        Map<String, String> index = load();
+        String normalizedPath = relativePath.replace("\\", "/");
+        index.remove(normalizedPath);
+        save(index);
+    }
 }
