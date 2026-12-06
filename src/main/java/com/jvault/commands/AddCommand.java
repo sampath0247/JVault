@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -38,18 +39,25 @@ public class AddCommand {
                         ? rawTarget.normalize()
                         : repo.getWorkTree().resolve(rawTarget).normalize();
 
-                if (!Files.exists(targetPath)) {
-                    System.err.println("Error: pathspec '" + target + "' did not match any files");
-                    return;
-                }
-
                 if (!targetPath.startsWith(repo.getWorkTree())) {
                     System.err.println("Error: '" + target + "' is outside the repository work tree");
                     return;
                 }
 
+                String relTarget = repo.getWorkTree().relativize(targetPath).toString().replace("\\", "/");
+
+                if (!Files.exists(targetPath)) {
+                    if (index.containsKey(relTarget)) {
+                        index.remove(relTarget);
+                        System.out.println("Staged deletion: " + relTarget);
+                        continue;
+                    }
+                    System.err.println("Error: pathspec '" + target + "' did not match any files");
+                    return;
+                }
+
                 if (Files.isDirectory(targetPath)) {
-                    stageDirectory(targetPath, repo, objectStore, index);
+                    stageDirectory(targetPath, relTarget, repo, objectStore, index);
                 } else if (Files.isRegularFile(targetPath)) {
                     stageSingleFile(targetPath, repo, objectStore, index);
                 }
@@ -62,10 +70,23 @@ public class AddCommand {
         }
     }
 
-    private void stageDirectory(Path dirPath, Repository repo, ObjectStore store, Map<String, String> index) throws IOException {
+    private void stageDirectory(Path dirPath, String relDir, Repository repo, ObjectStore store, Map<String, String> index) throws IOException {
+        String prefix = relDir.isEmpty() ? "" : relDir + "/";
+        Iterator<String> it = index.keySet().iterator();
+        while (it.hasNext()) {
+            String trackedPath = it.next();
+            if (prefix.isEmpty() || trackedPath.startsWith(prefix)) {
+                Path diskFile = repo.getWorkTree().resolve(trackedPath);
+                if (!Files.exists(diskFile)) {
+                    it.remove();
+                    System.out.println("Staged deletion: " + trackedPath);
+                }
+            }
+        }
+
         try (Stream<Path> walk = Files.walk(dirPath)) {
             List<Path> files = walk
-                    .filter(path -> !path.startsWith(repo.getJvaultDir())) // Ignore .jvault itself
+                    .filter(path -> !path.startsWith(repo.getJvaultDir()))
                     .filter(Files::isRegularFile)
                     .toList();
 
