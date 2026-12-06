@@ -7,12 +7,14 @@ import com.jvault.repository.Repository;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import java.nio.file.LinkOption;
 
 public class AddCommand {
 
@@ -46,6 +48,11 @@ public class AddCommand {
 
                 String relTarget = repo.getWorkTree().relativize(targetPath).toString().replace("\\", "/");
 
+                if(Files.isSymbolicLink(targetPath)){
+                    System.err.println("Error: symbolic links are not supported.");
+                    return;
+                }
+
                 if (!Files.exists(targetPath)) {
                     if (index.containsKey(relTarget)) {
                         index.remove(relTarget);
@@ -57,7 +64,9 @@ public class AddCommand {
                 }
 
                 if (Files.isDirectory(targetPath)) {
-                    stageDirectory(targetPath, relTarget, repo, objectStore, index);
+                    if (!stageDirectory(targetPath, relTarget, repo, objectStore, index)) {
+                        return;
+                    }
                 } else if (Files.isRegularFile(targetPath)) {
                     stageSingleFile(targetPath, repo, objectStore, index);
                 }
@@ -70,7 +79,7 @@ public class AddCommand {
         }
     }
 
-    private void stageDirectory(Path dirPath, String relDir, Repository repo, ObjectStore store, Map<String, String> index) throws IOException {
+    private boolean stageDirectory(Path dirPath, String relDir, Repository repo, ObjectStore store, Map<String, String> index) throws IOException {
         String prefix = relDir.isEmpty() ? "" : relDir + "/";
         Iterator<String> it = index.keySet().iterator();
         while (it.hasNext()) {
@@ -85,15 +94,23 @@ public class AddCommand {
         }
 
         try (Stream<Path> walk = Files.walk(dirPath)) {
-            List<Path> files = walk
+            List<Path> entries = walk
                     .filter(path -> !path.startsWith(repo.getJvaultDir()))
-                    .filter(Files::isRegularFile)
                     .toList();
+            for (Path entry : entries) {
+                if (Files.isSymbolicLink(entry)) {
+                    System.err.println("Error: symbolic links are not supported.");
+                    return false;
+                }
+            }
 
-            for (Path file : files) {
-                stageSingleFile(file, repo, store, index);
+            for (Path file : entries) {
+                if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                    stageSingleFile(file, repo, store, index);
+                }
             }
         }
+        return true;
     }
 
     private void stageSingleFile(Path filePath, Repository repo, ObjectStore store, Map<String, String> index) throws IOException {

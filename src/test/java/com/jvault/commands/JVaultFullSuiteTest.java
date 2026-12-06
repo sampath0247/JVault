@@ -277,5 +277,23 @@ class JVaultFullSuiteTest {
         assertThrows(IllegalArgumentException.class, () -> new TreeEntry(TreeEntry.Type.BLOB, "..", dummyHash));
         assertThrows(IllegalArgumentException.class, () -> new TreeEntry(TreeEntry.Type.BLOB, "../evil.txt", dummyHash));
     }
+    @Test
+    void testRejectsSymbolicLinksSafely() throws Exception {
+        new InitCommand().execute();
+        Path targetFile = tempDir.resolve("real.txt");
+        Files.writeString(targetFile, "real content\n");
+
+        Path linkPath = tempDir.resolve("link.txt");
+        try {
+            Files.createSymbolicLink(linkPath, targetFile);
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException e) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "Symlink creation requires elevated privileges on this OS");
+            return;
+        }
+
+        new AddCommand().execute(List.of("link.txt"));
+        IndexManager indexManager = new IndexManager(Repository.current());
+        assertFalse(indexManager.load().containsKey("link.txt"));
+    }
 
 }

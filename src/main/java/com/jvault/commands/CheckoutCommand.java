@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.stream.Stream;
+import java.nio.file.LinkOption;
 
 public class CheckoutCommand {
 
@@ -217,7 +218,10 @@ public class CheckoutCommand {
                 }
                 throw swapFailure;
             }
-        }catch (IOException | IllegalArgumentException e) {
+        }catch (UnsupportedOperationException e){
+            System.err.println("Error: "+e.getMessage());
+        }
+        catch (IOException | IllegalArgumentException e) {
             System.err.println("Error: Checkout failed: " + e.getMessage());
         } finally {
             try {
@@ -274,12 +278,20 @@ public class CheckoutCommand {
         try (Stream<Path> walk = Files.walk(repo.getWorkTree())) {
             List<Path> paths = walk
                     .filter(p -> !p.startsWith(repo.getJvaultDir()))
-                    .filter(Files::isRegularFile)
                     .toList();
+
+            for (Path path : paths) {
+                if (Files.isSymbolicLink(path)) {
+                    throw new UnsupportedOperationException("symbolic links are not supported.");
+                }
+            }
+
             for (Path file : paths) {
-                String relPath = repo.getWorkTree().relativize(file).toString().replace("\\", "/");
-                String hash = Blob.fromFile(file).getHash();
-                files.put(relPath, hash);
+                if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                    String relPath = repo.getWorkTree().relativize(file).toString().replace("\\", "/");
+                    String hash = Blob.fromFile(file).getHash();
+                    files.put(relPath, hash);
+                }
             }
         }
         return files;

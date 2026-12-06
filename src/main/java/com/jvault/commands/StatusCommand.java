@@ -6,6 +6,7 @@ import com.jvault.repository.Repository;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Stream;
@@ -121,7 +122,10 @@ public class StatusCommand {
                 System.out.println("Nothing to commit, working tree clean");
             }
 
-        } catch (IOException e) {
+        } catch (UnsupportedOperationException e){
+            System.err.println("Error: "+e.getMessage());
+        }
+        catch (IOException e) {
             System.err.println("Error: Failed to check repository status: " + e.getMessage());
         }
     }
@@ -143,13 +147,19 @@ public class StatusCommand {
         try (Stream<Path> walk = Files.walk(repo.getWorkTree())) {
             List<Path> paths = walk
                     .filter(p -> !p.startsWith(repo.getJvaultDir()))
-                    .filter(Files::isRegularFile)
                     .toList();
+            for (Path path:paths){
+                if(Files.isSymbolicLink(path)){
+                    throw new UnsupportedOperationException("Symbolic links are not supported.");
+                }
+            }
 
             for (Path file : paths) {
-                String relPath = repo.getWorkTree().relativize(file).toString().replace("\\", "/");
-                String hash = Blob.fromFile(file).getHash();
-                files.put(relPath, hash);
+                if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                    String relPath = repo.getWorkTree().relativize(file).toString().replace("\\", "/");
+                    String hash = Blob.fromFile(file).getHash();
+                    files.put(relPath, hash);
+                }
             }
         }
         return files;
