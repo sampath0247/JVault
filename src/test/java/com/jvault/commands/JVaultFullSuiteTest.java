@@ -202,5 +202,56 @@ class JVaultFullSuiteTest {
         assertFalse(Files.exists(tempDir.resolve("note.txt")));
         assertTrue(Files.exists(tempDir.resolve("keep.txt")));
     }
+    @Test
+    void testCheckoutBlocksFileDirectoryAndUntrackedConflictsAtomically() throws Exception {
+        new InitCommand().execute();
+        Repository repo = Repository.current();
+        RefManager refManager = new RefManager(repo);
+
+        // Commit 1: has file 'docs'
+        Files.writeString(tempDir.resolve("docs"), "docs-as-file\n");
+        new AddCommand().execute(List.of("docs"));
+        new CommitCommand().execute("Docs as file");
+        String commitFile = refManager.getHeadCommitHash();
+
+        // Commit 2: removes file 'docs' and creates directory 'docs/guide.md'
+        new RmCommand().execute(List.of("docs"));
+        Files.createDirectories(tempDir.resolve("docs"));
+        Files.writeString(tempDir.resolve("docs/guide.md"), "guide\n");
+        new AddCommand().execute(List.of("docs/guide.md"));
+        new CommitCommand().execute("Docs as directory");
+        String commitDir = refManager.getHeadCommitHash();
+
+        // Case A: Untracked file at target path blocks checkout and leaves HEAD unchanged
+        new CheckoutCommand().execute(commitFile);
+        assertEquals(commitFile, refManager.getHeadCommitHash());
+        Files.createDirectories(tempDir.resolve("docs_untracked_test"));
+        Files.writeString(tempDir.resolve("docs_untracked_test/info.txt"), "untracked\n");
+        // Put an untracked file 'docs_blocker' where target has directory 'docs' -> test file/dir conflict:
+        // Switch to commitDir, create untracked directory 'docs' after removing tracked 'docs/guide.md' is blocked,
+        // so test untracked file 'docs' while on a third commit without 'docs':
+        new RmCommand().execute(List.of("docs"));
+        new CommitCommand().execute("Remove docs");
+        String commitEmpty = refManager.getHeadCommitHash();
+
+        // Untracked file 'docs' conflicts with commitDir ('docs/guide.md') AND commitFile ('docs')
+        Files.writeString(tempDir.resolve("docs"), "untracked-local-file\n");
+        new CheckoutCommand().execute(commitDir);
+        assertEquals(commitEmpty, refManager.getHeadCommitHash());
+        assertEquals("untracked-local-file\n", Files.readString(tempDir.resolve("docs")));
+
+        new CheckoutCommand().execute(commitFile);
+        assertEquals(commitEmpty, refManager.getHeadCommitHash());
+        assertEquals("untracked-local-file\n", Files.readString(tempDir.resolve("docs")));
+        // Case B: Untracked directory 'docs/' conflicts with commitFile (which wants file 'docs')
+        Files.delete(tempDir.resolve("docs"));
+        Files.createDirectories(tempDir.resolve("docs"));
+        Files.writeString(tempDir.resolve("docs/untracked.txt"), "keep-me\n");
+
+        new CheckoutCommand().execute(commitFile);
+        assertEquals(commitEmpty, refManager.getHeadCommitHash());
+        assertTrue(Files.isDirectory(tempDir.resolve("docs")));
+        assertTrue(Files.exists(tempDir.resolve("docs/untracked.txt")));
+    }
 
 }

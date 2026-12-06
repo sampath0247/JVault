@@ -8,6 +8,7 @@ import com.jvault.repository.Repository;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.stream.Stream;
 
@@ -25,6 +26,9 @@ public class CheckoutCommand {
             return;
         }
 
+        Path stagingTmpDir = repo.getJvaultDir().resolve("checkout-tmp");
+        Path backupTmpDir = repo.getJvaultDir().resolve("checkout-backup");
+
         try {
             RefManager refManager = new RefManager(repo);
             ObjectStore objectStore = new ObjectStore(repo);
@@ -41,7 +45,6 @@ public class CheckoutCommand {
                     return;
                 }
             } else if (target.length() == 64 && target.matches("[0-9a-fA-F]+")) {
-                // Verify commit object exists
                 objectStore.readCommit(target);
                 targetCommitHash = target;
             } else {
@@ -49,7 +52,7 @@ public class CheckoutCommand {
                 return;
             }
 
-            // 2. Load current HEAD files, current index files, working directory files, and target tree files
+            // 2. Load current HEAD files, index files, working directory files, and target tree files
             Map<String, String> currentHeadFiles = new TreeMap<>();
             String currentHeadHash = refManager.getHeadCommitHash();
             if (currentHeadHash != null) {
@@ -64,7 +67,7 @@ public class CheckoutCommand {
             Map<String, String> targetFiles = new TreeMap<>();
             flattenTree(targetCommit.getTreeHash(), "", objectStore, targetFiles);
 
-            // 3. SAFETY CHECKS: Never overwrite uncommitted or colliding untracked changes
+            // 3. SAFETY & CONFLICT CHECKS before modifying anything
             List<String> unsafeReasons = new ArrayList<>();
 
             // Check A: Staged changes (index differs from current HEAD)
@@ -85,16 +88,47 @@ public class CheckoutCommand {
                 }
             }
 
-            // Check C: Untracked files that would be overwritten by target tree
+            // Check C: Untracked file / directory conflicts with target tree
+            Set<String> targetParentDirs = collectParentDirs(targetFiles.keySet());
             for (String targetPath : targetFiles.keySet()) {
+                Path dest = repo.getWorkTree().resolve(targetPath).normalize();
+                if (!dest.startsWith(repo.getWorkTree())) {
+                    unsafeReasons.add("Invalid target path outside work tree: " + targetPath);
+                    continue;
+                }
+
+                // Untracked file directly at targetPath
                 boolean isUntracked = !currentIndexFiles.containsKey(targetPath) && workingFiles.containsKey(targetPath);
                 if (isUntracked) {
                     unsafeReasons.add("Untracked working tree file would be overwritten: " + targetPath);
                 }
+
+                // Untracked directory obstructing a target file path (e.g., folder named 'app' where target wants file 'app')
+                if (Files.isDirectory(dest) && !hasTrackedFilesUnder(currentIndexFiles.keySet(), targetPath)) {
+                    unsafeReasons.add("Untracked directory conflicts with target file: " + targetPath);
+                }
+
+                // Any ancestor segment of targetPath is currently an untracked file (file/directory name conflict)
+                Path ancestor = dest.getParent();
+                while (ancestor != null && !ancestor.equals(repo.getWorkTree())) {
+                    String relAncestor = repo.getWorkTree().relativize(ancestor).toString().replace("\\", "/");
+                    if (Files.isRegularFile(ancestor) && !currentIndexFiles.containsKey(relAncestor)) {
+                        unsafeReasons.add("File/directory name conflict at: " + relAncestor);
+                    }
+                    ancestor = ancestor.getParent();
+                }
+            }
+
+            // Also ensure no untracked file exists where target requires a parent directory
+            for (String parentDir : targetParentDirs) {
+                Path dirPath = repo.getWorkTree().resolve(parentDir);
+                if (Files.isRegularFile(dirPath) && !currentIndexFiles.containsKey(parentDir)) {
+                    unsafeReasons.add("Untracked file conflicts with target directory: " + parentDir);
+                }
             }
 
             if (!unsafeReasons.isEmpty()) {
-                System.err.println("Error: Your local changes would be overwritten by checkout:");
+                System.err.println("Error: Your local changes or untracked files would be overwritten by checkout:");
                 for (String reason : unsafeReasons) {
                     System.err.println("  - " + reason);
                 }
@@ -102,44 +136,124 @@ public class CheckoutCommand {
                 return;
             }
 
-            // 4. Restore working directory to match target tree
-            // 4a. Delete tracked files that do not exist in targetFiles
-            for (String oldPath : currentIndexFiles.keySet()) {
-                if (!targetFiles.containsKey(oldPath)) {
-                    Path fileToDelete = repo.getWorkTree().resolve(oldPath);
-                    Files.deleteIfExists(fileToDelete);
-                    cleanEmptyParentDirs(fileToDelete.getParent(), repo.getWorkTree());
-                }
-            }
+            // 4. ATOMIC PREPARATION: Write all target blobs into .jvault/checkout-tmp/ first
+            deleteRecursively(stagingTmpDir);
+            deleteRecursively(backupTmpDir);
+            Files.createDirectories(stagingTmpDir);
 
-            // 4b. Write all blobs from targetFiles into working directory
             for (Map.Entry<String, String> entry : targetFiles.entrySet()) {
                 String relPath = entry.getKey();
                 String blobHash = entry.getValue();
+
+                Path stagedFile = stagingTmpDir.resolve(relPath).normalize();
+                if (!stagedFile.startsWith(stagingTmpDir)) {
+                    throw new IOException("Invalid staged path: " + relPath);
+                }
+
                 Blob blob = objectStore.readBlob(blobHash);
-
-                Path destFile = repo.getWorkTree().resolve(relPath);
-                Files.createDirectories(destFile.getParent());
-                Files.write(destFile, blob.getContent());
+                Files.createDirectories(stagedFile.getParent());
+                Files.write(stagedFile, blob.getContent());
             }
 
-            // 5. Update staging index to match target tree
-            indexManager.save(targetFiles);
+            // 5. ATOMIC SWAP WITH ROLLBACK: Move old tracked files to backupTmpDir, then move prepared files in
+            Files.createDirectories(backupTmpDir);
+            List<String> backedUpFiles = new ArrayList<>();
 
-            // 6. Update HEAD
-            if (isBranch) {
-                refManager.updateHeadToBranch(target);
-                System.out.println("Switched to branch '" + target + "'");
-            } else {
-                refManager.updateHeadDetached(targetCommitHash);
-                System.out.println("HEAD is now at [" + targetCommitHash.substring(0, 7) + "] " + targetCommit.getMessage());
+            try {
+                // 5a. Move old tracked files aside into backupTmpDir
+                for (String oldPath : currentIndexFiles.keySet()) {
+                    Path oldFile = repo.getWorkTree().resolve(oldPath);
+                    if (Files.exists(oldFile)) {
+                        Path backupFile = backupTmpDir.resolve(oldPath);
+                        Files.createDirectories(backupFile.getParent());
+                        Files.move(oldFile, backupFile, StandardCopyOption.REPLACE_EXISTING);
+                        backedUpFiles.add(oldPath);
+                        cleanEmptyParentDirs(oldFile.getParent(), repo.getWorkTree());
+                    }
+                }
+
+                // 5b. Move prepared files from stagingTmpDir into working tree
+                for (String targetPath : targetFiles.keySet()) {
+                    Path preparedFile = stagingTmpDir.resolve(targetPath);
+                    Path destFile = repo.getWorkTree().resolve(targetPath);
+                    if (Files.isDirectory(destFile)) {
+                        throw new IOException("Cannot overwrite existing directory with file: " + targetPath);
+                    }
+                    Files.createDirectories(destFile.getParent());
+                    Files.move(preparedFile, destFile, StandardCopyOption.REPLACE_EXISTING);
+                }
+
+                // 5c. Update index, then update HEAD last
+                indexManager.save(targetFiles);
+
+                if (isBranch) {
+                    refManager.updateHeadToBranch(target);
+                    System.out.println("Switched to branch '" + target + "'");
+                } else {
+                    refManager.updateHeadDetached(targetCommitHash);
+                    System.out.println("HEAD is now at [" + targetCommitHash.substring(0, 7) + "] " + targetCommit.getMessage());
+                }
+
+            } catch (IOException swapFailure) {
+                // Roll back any partially moved target files and restore backed-up tracked files
+                for (String targetPath : targetFiles.keySet()) {
+                    Path destFile = repo.getWorkTree().resolve(targetPath);
+                    if (Files.isRegularFile(destFile)) {
+                        Files.deleteIfExists(destFile);
+                        cleanEmptyParentDirs(destFile.getParent(), repo.getWorkTree());
+                    }
+                }
+                for (String restoredPath : backedUpFiles) {
+                    Path backupFile = backupTmpDir.resolve(restoredPath);
+                    Path originalFile = repo.getWorkTree().resolve(restoredPath);
+                    if (Files.exists(backupFile)) {
+                        Files.createDirectories(originalFile.getParent());
+                        Files.move(backupFile, originalFile, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
+                throw swapFailure;
             }
-
-        } catch (IOException | IllegalArgumentException e) {
+        }catch (IOException | IllegalArgumentException e) {
             System.err.println("Error: Checkout failed: " + e.getMessage());
+        } finally {
+            try {
+                deleteRecursively(stagingTmpDir);
+                deleteRecursively(backupTmpDir);
+            } catch (IOException ignored) {
+            }
         }
     }
-
+    private Set<String> collectParentDirs(Set<String> paths) {
+        Set<String> dirs = new TreeSet<>();
+        for (String path : paths) {
+            int idx = path.indexOf('/');
+            while (idx != -1) {
+                dirs.add(path.substring(0, idx));
+                idx = path.indexOf('/', idx + 1);
+            }
+        }
+        return dirs;
+    }
+    private boolean hasTrackedFilesUnder(Set<String> trackedPaths, String dirPrefix) {
+        String prefix = dirPrefix + "/";
+        for (String tracked : trackedPaths) {
+            if (tracked.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    private void deleteRecursively(Path root) throws IOException {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(root)) {
+            List<Path> paths = walk.sorted(Comparator.reverseOrder()).toList();
+            for (Path p : paths) {
+                Files.deleteIfExists(p);
+            }
+        }
+    }
     private void flattenTree(String treeHash, String prefix, ObjectStore store, Map<String, String> out) throws IOException {
         Tree tree = store.readTree(treeHash);
         for (TreeEntry entry : tree.getEntries()) {
@@ -151,7 +265,6 @@ public class CheckoutCommand {
             }
         }
     }
-
     private Map<String, String> scanWorkingDirectory(Repository repo) throws IOException {
         Map<String, String> files = new TreeMap<>();
         try (Stream<Path> walk = Files.walk(repo.getWorkTree())) {
@@ -159,7 +272,6 @@ public class CheckoutCommand {
                     .filter(p -> !p.startsWith(repo.getJvaultDir()))
                     .filter(Files::isRegularFile)
                     .toList();
-
             for (Path file : paths) {
                 String relPath = repo.getWorkTree().relativize(file).toString().replace("\\", "/");
                 String hash = Blob.fromFile(file).getHash();
@@ -168,7 +280,6 @@ public class CheckoutCommand {
         }
         return files;
     }
-
     private void cleanEmptyParentDirs(Path dir, Path stopAt) throws IOException {
         while (dir != null && !dir.equals(stopAt) && dir.startsWith(stopAt)) {
             if (Files.isDirectory(dir)) {
