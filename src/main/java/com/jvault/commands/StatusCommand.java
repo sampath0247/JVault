@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Stream;
+import com.jvault.refs.RefManager;
 
 public class StatusCommand {
 
@@ -25,7 +26,8 @@ public class StatusCommand {
 
             // 1. Load Latest Committed Tree (path -> blobHash)
             Map<String, String> headFiles = new TreeMap<>();
-            String headCommitHash = repo.getHeadCommitHash();
+            RefManager refManager = new RefManager(repo);
+            String headCommitHash = refManager.getHeadCommitHash();
             if (headCommitHash != null) {
                 Commit headCommit = objectStore.readCommit(headCommitHash);
                 flattenTree(headCommit.getTreeHash(), "", objectStore, headFiles);
@@ -79,7 +81,16 @@ public class StatusCommand {
             }
 
             // --- Print Formatted Status Output ---
-            System.out.println("On branch " + repo.getCurrentBranchName());
+            String currentBranch = refManager.getCurrentBranchName();
+            if (currentBranch != null) {
+                System.out.println("On branch " + currentBranch);
+            } else {
+                String detachedHash = refManager.getHeadCommitHash();
+                String shortHash = detachedHash != null && detachedHash.length() >= 7
+                        ? detachedHash.substring(0, 7)
+                        : String.valueOf(detachedHash);
+                System.out.println("HEAD detached at " + shortHash);
+            }
             System.out.println();
 
             if (!stagedChanges.isEmpty()) {

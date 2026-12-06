@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import com.jvault.refs.RefManager;
 
 public class LogCommand {
 
@@ -22,7 +23,8 @@ public class LogCommand {
         }
 
         try {
-            String currentHash = repo.getHeadCommitHash();
+            RefManager refManager = new RefManager(repo);
+            String currentHash = refManager.getHeadCommitHash();
             if (currentHash == null) {
                 System.out.println("No commits yet.");
                 return;
