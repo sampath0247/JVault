@@ -29,7 +29,9 @@ public class TreeEntry implements Comparable<TreeEntry> {
     private final String hash;
 
     public TreeEntry(Type type, String name, String hash) {
-        if (name == null || name.isEmpty() || name.contains("/") || name.contains("\0")) {
+        if (name == null || name.isEmpty()
+                || name.equals(".") || name.equals("..")
+                || name.contains("/") || name.contains("\\") || name.contains("\0")) {
             throw new IllegalArgumentException("Invalid entry name: '" + name + "'");
         }
         if (hash == null || hash.length() != 64) {

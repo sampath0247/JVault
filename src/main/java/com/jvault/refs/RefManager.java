@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
+import java.nio.file.Paths;
 
 public class RefManager {
     private final Repository repository;
@@ -28,6 +29,7 @@ public class RefManager {
      * Updates HEAD to point symbolically to a branch (e.g. "refs/heads/feature").
      */
     public void updateHeadToBranch(String branchName) throws IOException {
+        resolveSafeBranchFile(branchName);
         Files.writeString(
                 repository.getHeadFile(),
                 "ref: refs/heads/" + branchName + System.lineSeparator(),
@@ -73,19 +75,36 @@ public class RefManager {
      * Reads the commit hash stored in a specific branch file.
      */
     public String getBranchCommitHash(String branchName) throws IOException {
-        Path branchFile = repository.getHeadsDir().resolve(branchName);
+        Path branchFile = resolveSafeBranchFile(branchName);
         if (!Files.exists(branchFile)) {
             throw new IOException("Branch '" + branchName + "' does not exist.");
         }
         return readBranchHash(branchFile);
     }
     public boolean branchExists(String branchName) {
-        if (branchName == null || branchName.isBlank()) {
+        try {
+            Path branchFile = resolveSafeBranchFile(branchName);
+            return Files.exists(branchFile) && Files.isRegularFile(branchFile);
+        } catch (IllegalArgumentException e) {
             return false;
         }
-        Path branchFile = repository.getHeadsDir().resolve(branchName);
-        return Files.exists(branchFile) && Files.isRegularFile(branchFile);
     }
+    public void createBranch(String branchName) throws IOException {
+        Path branchFile = resolveSafeBranchFile(branchName);
+
+        String currentCommitHash = getHeadCommitHash();
+        if (currentCommitHash == null) {
+            throw new IllegalStateException("Cannot create branch '" + branchName + "': no commits exist yet.");
+        }
+
+        if (Files.exists(branchFile)) {
+            throw new IllegalStateException("A branch named '" + branchName + "' already exists.");
+        }
+
+        Files.createDirectories(branchFile.getParent());
+        Files.writeString(branchFile, currentCommitHash + System.lineSeparator(), StandardCharsets.UTF_8);
+    }
+
 
     private String readBranchHash(Path branchFile) throws IOException {
         if (!Files.exists(branchFile)) {
@@ -95,27 +114,7 @@ public class RefManager {
         return hash.isEmpty() ? null : hash;
     }
 
-    /**
-     * Creates a new branch pointing to the current HEAD commit.
-     */
-    public void createBranch(String branchName) throws IOException {
-        if (branchName == null || branchName.isBlank() || branchName.contains(" ") || branchName.contains("..")) {
-            throw new IllegalArgumentException("Invalid branch name: '" + branchName + "'");
-        }
 
-        String currentCommitHash = getHeadCommitHash();
-        if (currentCommitHash == null) {
-            throw new IllegalStateException("Cannot create branch '" + branchName + "': no commits exist yet.");
-        }
-
-        Path branchFile = repository.getHeadsDir().resolve(branchName);
-        if (Files.exists(branchFile)) {
-            throw new IllegalStateException("A branch named '" + branchName + "' already exists.");
-        }
-
-        Files.createDirectories(branchFile.getParent());
-        Files.writeString(branchFile, currentCommitHash + System.lineSeparator(), StandardCharsets.UTF_8);
-    }
 
     /**
      * Lists all branch names in .jvault/refs/heads/ sorted alphabetically.
@@ -146,5 +145,37 @@ public class RefManager {
         } else {
             updateHeadDetached(commitHash);
         }
+    }
+    private Path resolveSafeBranchFile(String branchName) {
+        if (branchName == null || branchName.isEmpty()) {
+            throw new IllegalArgumentException("Invalid branch name: cannot be empty.");
+        }
+        if (branchName.startsWith("/") || branchName.endsWith("/")) {
+            throw new IllegalArgumentException("Invalid branch name: cannot begin or end with '/'.");
+        }
+        if (branchName.contains("\\") || branchName.contains("..") || branchName.endsWith(".lock")) {
+            throw new IllegalArgumentException("Invalid branch name: '" + branchName + "'");
+        }
+        for (int i = 0; i < branchName.length(); i++) {
+            char c = branchName.charAt(i);
+            if (c <= 32 || c == 127 || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+                throw new IllegalArgumentException("Invalid character in branch name: '" + branchName + "'");
+            }
+        }
+        if (Paths.get(branchName).isAbsolute()) {
+            throw new IllegalArgumentException("Invalid branch name: cannot be an absolute path.");
+        }
+        for (String component : branchName.split("/")) {
+            if (component.isEmpty() || component.equals(".") || component.equals("..")) {
+                throw new IllegalArgumentException("Invalid path component in branch name: '" + branchName + "'");
+            }
+        }
+
+        Path headsRoot = repository.getHeadsDir().toAbsolutePath().normalize();
+        Path branchPath = headsRoot.resolve(branchName).normalize();
+        if (!branchPath.startsWith(headsRoot) || branchPath.equals(headsRoot)) {
+            throw new IllegalArgumentException("Branch path escapes refs/heads: '" + branchName + "'");
+        }
+        return branchPath;
     }
 }

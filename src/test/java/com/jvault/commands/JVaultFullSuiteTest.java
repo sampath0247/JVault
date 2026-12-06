@@ -253,5 +253,29 @@ class JVaultFullSuiteTest {
         assertTrue(Files.isDirectory(tempDir.resolve("docs")));
         assertTrue(Files.exists(tempDir.resolve("docs/untracked.txt")));
     }
+    @Test
+    void testPreventsPathEscapingInBranchesTreesAndCheckout() throws Exception {
+        new InitCommand().execute();
+        Repository repo = Repository.current();
+        RefManager refManager = new RefManager(repo);
+
+        Files.writeString(tempDir.resolve("Main.java"), "class Main {}\n");
+        new AddCommand().execute(List.of("Main.java"));
+        new CommitCommand().execute("Initial");
+
+        // 1. Reject traversal, spaces, leading/trailing slashes, and invalid branch names
+        assertThrows(IllegalArgumentException.class, () -> refManager.createBranch("../escape"));
+        assertThrows(IllegalArgumentException.class, () -> refManager.createBranch("sub/./branch"));
+        assertThrows(IllegalArgumentException.class, () -> refManager.createBranch("/leading"));
+        assertThrows(IllegalArgumentException.class, () -> refManager.createBranch("trailing/"));
+        assertThrows(IllegalArgumentException.class, () -> refManager.createBranch("bad name"));
+        assertThrows(IllegalArgumentException.class, () -> refManager.createBranch("bad\\name"));
+
+        // 2. Reject "." and ".." in TreeEntry names
+        String dummyHash = "a".repeat(64);
+        assertThrows(IllegalArgumentException.class, () -> new TreeEntry(TreeEntry.Type.BLOB, ".", dummyHash));
+        assertThrows(IllegalArgumentException.class, () -> new TreeEntry(TreeEntry.Type.BLOB, "..", dummyHash));
+        assertThrows(IllegalArgumentException.class, () -> new TreeEntry(TreeEntry.Type.BLOB, "../evil.txt", dummyHash));
+    }
 
 }

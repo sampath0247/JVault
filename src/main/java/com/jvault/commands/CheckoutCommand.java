@@ -173,10 +173,14 @@ public class CheckoutCommand {
                 }
 
                 // 5b. Move prepared files from stagingTmpDir into working tree
+                Path workTreeRoot = repo.getWorkTree().normalize();
                 for (String targetPath : targetFiles.keySet()) {
-                    Path preparedFile = stagingTmpDir.resolve(targetPath);
-                    Path destFile = repo.getWorkTree().resolve(targetPath);
-                    if (Files.isDirectory(destFile)) {
+                    Path preparedFile = stagingTmpDir.resolve(targetPath).normalize();
+                    Path destFile = workTreeRoot.resolve(targetPath).normalize();
+                    if (!destFile.startsWith(workTreeRoot)||destFile.equals(workTreeRoot)) {
+                        throw new IllegalArgumentException("Invalid checkout path: "+ targetPath);
+                    }
+                    if(Files.isDirectory(destFile)){
                         throw new IOException("Cannot overwrite existing directory with file: " + targetPath);
                     }
                     Files.createDirectories(destFile.getParent());
