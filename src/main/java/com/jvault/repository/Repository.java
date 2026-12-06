@@ -28,17 +28,31 @@ public class Repository {
         }
         return getMainBranchFile();
     }
-
     /**
-     * Reads the current commit hash pointed to by HEAD, or null if no commits exist yet.
+     * Reads the current commit hash pointed to by HEAD (symbolic branch or detached commit hash),
+     * or returns null if no commits exist yet.
      */
     public String getHeadCommitHash() throws IOException {
-        Path branchFile = getCurrentBranchFile();
-        if (!Files.exists(branchFile)) {
+        if (!Files.exists(getHeadFile())) {
             return null;
         }
-        String hash = Files.readString(branchFile, StandardCharsets.UTF_8).trim();
-        return hash.isEmpty() ? null : hash;
+        String headContent = Files.readString(getHeadFile(), StandardCharsets.UTF_8).trim();
+        if (headContent.isEmpty()) {
+            return null;
+        }
+
+        if (headContent.startsWith("ref: ")) {
+            String refRelativePath = headContent.substring(5).trim();
+            Path branchFile = jvaultDir.resolve(refRelativePath);
+            if (!Files.exists(branchFile)) {
+                return null;
+            }
+            String hash = Files.readString(branchFile, StandardCharsets.UTF_8).trim();
+            return hash.isEmpty() ? null : hash;
+        }
+
+        // Detached HEAD: HEAD contains the raw commit hash directly
+        return headContent;
     }
 
     /**

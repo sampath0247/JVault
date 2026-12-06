@@ -122,4 +122,55 @@ class JVaultFullSuiteTest {
         assertEquals("feature", refManager.getCurrentBranchName());
         assertEquals("line1\nline2\n", Files.readString(tempDir.resolve("Main.java")));
     }
+    @Test
+    void testDetachedHeadLogStatusAndCommit() throws Exception {
+        new InitCommand().execute();
+        Repository repo = Repository.current();
+        RefManager refManager = new RefManager(repo);
+
+        // 1. Make two commits on main
+        Files.writeString(tempDir.resolve("App.java"), "v1\n");
+        new AddCommand().execute(List.of("App.java"));
+        new CommitCommand().execute("First commit");
+        String commit1 = refManager.getHeadCommitHash();
+
+        Files.writeString(tempDir.resolve("App.java"), "v2\n");
+        new AddCommand().execute(List.of("App.java"));
+        new CommitCommand().execute("Second commit");
+        String commit2 = refManager.getHeadCommitHash();
+
+        // 2. Checkout using the first commit hash (detached HEAD)
+        new CheckoutCommand().execute(commit1);
+        assertNull(refManager.getCurrentBranchName());
+        assertEquals(commit1, repo.getHeadCommitHash());
+
+        // 3. Verify log starts from commit1 and status compares against commit1 (clean tree)
+        java.io.ByteArrayOutputStream outBuffer = new java.io.ByteArrayOutputStream();
+        java.io.PrintStream originalOut = System.out;
+        try {
+            System.setOut(new java.io.PrintStream(outBuffer));
+            new LogCommand().execute();
+            String logOutput = outBuffer.toString();
+            assertTrue(logOutput.contains(commit1));
+            assertFalse(logOutput.contains(commit2));
+
+            outBuffer.reset();
+            new StatusCommand().execute();
+            String statusOutput = outBuffer.toString();
+            assertTrue(statusOutput.contains("Nothing to commit, working tree clean"));
+        } finally {
+            System.setOut(originalOut);
+        }
+
+        // 4. Make a detached commit and verify HEAD advances without changing main
+        Files.writeString(tempDir.resolve("App.java"), "v3_detached\n");
+        new AddCommand().execute(List.of("App.java"));
+        new CommitCommand().execute("Detached commit");
+
+        String commit3 = repo.getHeadCommitHash();
+        assertNotEquals(commit1, commit3);
+        assertNotEquals(commit2, commit3);
+        assertEquals(commit2, refManager.getBranchCommitHash("main"));
+    }
+
 }
