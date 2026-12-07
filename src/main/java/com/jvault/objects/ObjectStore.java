@@ -31,8 +31,8 @@ public class ObjectStore {
     }
 
     public Commit readCommit(String hash) throws IOException {
-        if (hash == null || hash.length() != 64) {
-            throw new IllegalArgumentException("Invalid commit hash: must be a 64-character SHA-256 hex string.");
+        if (!HashUtils.isValidSha256(hash)) {
+            throw new IllegalArgumentException("Invalid SHA-256 hash: must be 64 lowercase hexadecimal characters.");
         }
 
         Path objectPath = getObjectPath(hash);
@@ -71,8 +71,8 @@ public class ObjectStore {
      * Reads and verifies a Tree object by its SHA-256 hash.
      */
     public Tree readTree(String hash) throws IOException {
-        if (hash == null || hash.length() != 64) {
-            throw new IllegalArgumentException("Invalid tree hash: must be a 64-character SHA-256 hex string.");
+        if (!HashUtils.isValidSha256(hash)) {
+            throw new IllegalArgumentException("Invalid SHA-256 hash: must be 64 lowercase hexadecimal characters.");
         }
 
         Path objectPath = getObjectPath(hash);
@@ -114,8 +114,8 @@ public class ObjectStore {
      * Reads and verifies a Blob by its SHA-256 hash.
      */
     public Blob readBlob(String hash) throws IOException {
-        if (hash == null || hash.length() != 64) {
-            throw new IllegalArgumentException("Invalid object hash: must be a 64-character SHA-256 hex string.");
+        if (!HashUtils.isValidSha256(hash)) {
+            throw new IllegalArgumentException("Invalid SHA-256 hash: must be 64 lowercase hexadecimal characters.");
         }
 
         Path objectPath = getObjectPath(hash);

@@ -12,6 +12,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.stream.Stream;
 import java.nio.file.LinkOption;
+import com.jvault.util.HashUtils;
 
 public class CheckoutCommand {
 
@@ -45,7 +46,8 @@ public class CheckoutCommand {
                     System.err.println("Error: Branch '" + target + "' has no commits yet.");
                     return;
                 }
-            } else if (target.length() == 64 && target.matches("[0-9a-fA-F]+")) {
+            } else if (HashUtils.isValidSha256(target)) {
+
                 objectStore.readCommit(target);
                 targetCommitHash = target;
             } else {

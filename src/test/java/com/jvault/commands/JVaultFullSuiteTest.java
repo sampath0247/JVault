@@ -307,5 +307,20 @@ class JVaultFullSuiteTest {
             assertFalse(hasTempFiles, "No leftover .tmp files should remain in .jvault");
         }
     }
+    @Test
+    void testConsistentSha256ValidationRejectsMalformedHashes() throws Exception {
+        new InitCommand().execute();
+        ObjectStore store = new ObjectStore(Repository.current());
+
+        // Reject uppercase, non-hex 64-char strings, and wrong lengths
+        assertFalse(HashUtils.isValidSha256("A".repeat(64)));
+        assertFalse(HashUtils.isValidSha256("z".repeat(64)));
+        assertFalse(HashUtils.isValidSha256("a".repeat(63)));
+        assertTrue(HashUtils.isValidSha256("0123456789abcdef".repeat(4)));
+
+        assertThrows(IllegalArgumentException.class, () -> store.readBlob("z".repeat(64)));
+        assertThrows(IllegalArgumentException.class, () -> store.readTree("A".repeat(64)));
+        assertThrows(IllegalArgumentException.class, () -> store.readCommit("1234"));
+    }
 
 }

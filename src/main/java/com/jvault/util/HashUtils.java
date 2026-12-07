@@ -26,4 +26,14 @@ public class HashUtils {
         }
         return hexString.toString();
     }
+    public static boolean isValidSha256(String hash) {
+        return hash != null && hash.matches("[0-9a-f]{64}");
+    }
+
+    public static boolean isValidHexPrefix(String prefix, int minLength) {
+        return prefix != null
+                && prefix.length() >= minLength
+                && prefix.length() <= 64
+                && prefix.matches("[0-9a-f]+");
+    }
 }

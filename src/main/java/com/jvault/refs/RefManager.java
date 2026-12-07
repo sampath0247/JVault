@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.stream.Stream;
 import java.nio.file.Paths;
 import com.jvault.util.FileUtils;
+import com.jvault.util.HashUtils;
 
 public class RefManager {
     private final Repository repository;
@@ -67,7 +68,13 @@ public class RefManager {
             Path refFile = repository.getJvaultDir().resolve(head.substring(5).trim());
             return readBranchHash(refFile);
         }
-        return head.isEmpty() ? null : head;
+        if (head.isEmpty()) {
+            return null;
+        }
+        if (!HashUtils.isValidSha256(head)) {
+            throw new IOException("Corrupt HEAD file: invalid commit hash '" + head + "'");
+        }
+        return head;
     }
 
     /**
@@ -113,7 +120,13 @@ public class RefManager {
             return null;
         }
         String hash = Files.readString(branchFile, StandardCharsets.UTF_8).trim();
-        return hash.isEmpty() ? null : hash;
+        if (hash.isEmpty()) {
+            return null;
+        }
+        if (!HashUtils.isValidSha256(hash)) {
+            throw new IOException("Corrupt branch ref '" + branchFile.getFileName() + "': invalid commit hash.");
+        }
+        return hash;
     }
 
 

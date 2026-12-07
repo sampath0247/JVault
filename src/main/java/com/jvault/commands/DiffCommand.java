@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Stream;
+import com.jvault.util.HashUtils;
 
 public class DiffCommand {
 
@@ -149,10 +150,10 @@ public class DiffCommand {
         if (refManager.branchExists(refOrHash)) {
             return refManager.getBranchCommitHash(refOrHash);
         }
-        if (refOrHash.length() == 64) {
+        if (HashUtils.isValidSha256(refOrHash)) {
             return refOrHash;
         }
-        if (refOrHash.length() >= 4 && refOrHash.matches("[0-9a-fA-F]+")) {
+        if (HashUtils.isValidHexPrefix(refOrHash, 4)) {
             String dirPrefix = refOrHash.substring(0, 2);
             String filePrefix = refOrHash.substring(2);
             Path subDir = repo.getObjectsDir().resolve(dirPrefix);

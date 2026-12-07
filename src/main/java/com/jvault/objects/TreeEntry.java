@@ -1,5 +1,5 @@
 package com.jvault.objects;
-
+import com.jvault.util.HashUtils;
 public class TreeEntry implements Comparable<TreeEntry> {
     public enum Type {
         BLOB("blob"),
@@ -34,8 +34,8 @@ public class TreeEntry implements Comparable<TreeEntry> {
                 || name.contains("/") || name.contains("\\") || name.contains("\0")) {
             throw new IllegalArgumentException("Invalid entry name: '" + name + "'");
         }
-        if (hash == null || hash.length() != 64) {
-            throw new IllegalArgumentException("Invalid entry hash: must be 64-character SHA-256 hex");
+        if (!HashUtils.isValidSha256(hash)) {
+            throw new IllegalArgumentException("Invalid entry hash: must be 64 lowercase hexadecimal characters.");
         }
         this.type = type;
         this.name = name;
