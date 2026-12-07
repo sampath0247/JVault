@@ -322,5 +322,40 @@ class JVaultFullSuiteTest {
         assertThrows(IllegalArgumentException.class, () -> store.readTree("A".repeat(64)));
         assertThrows(IllegalArgumentException.class, () -> store.readCommit("1234"));
     }
+    @Test
+    void testDiffEdgeCasesEmptyCrlfUnicodeBinaryAndLargeInput() {
+        DiffEngine engine = new DiffEngine();
+
+        // 1. Empty files
+        assertTrue(engine.diff(new byte[0], new byte[0]).isEmpty());
+        assertEquals(List.of("+ hello"), engine.diff(new byte[0], "hello\n".getBytes(StandardCharsets.UTF_8)));
+
+        // 2. CRLF vs LF line endings treated equivalently
+        byte[] lfBytes = "line1\nline2\n".getBytes(StandardCharsets.UTF_8);
+        byte[] crlfBytes = "line1\r\nline2\r\n".getBytes(StandardCharsets.UTF_8);
+        assertTrue(engine.diff(lfBytes, crlfBytes).isEmpty());
+
+        // 3. Unicode text (Telugu, emojis, accented characters)
+        byte[] oldUnicode = "నమస్తే JVault 🚀\nline2\n".getBytes(StandardCharsets.UTF_8);
+        byte[] newUnicode = "నమస్తే JVault 🚀\nline2_updated ✨\n".getBytes(StandardCharsets.UTF_8);
+        List<String> unicodeDiff = engine.diff(oldUnicode, newUnicode);
+        assertTrue(unicodeDiff.contains("  నమస్తే JVault 🚀"));
+        assertTrue(unicodeDiff.contains("+ line2_updated ✨"));
+
+        // 4. Binary data containing 0x00 byte
+        byte[] bin1 = new byte[]{0x4A, 0x56, 0x00, 0x01};
+        byte[] bin2 = new byte[]{0x4A, 0x56, 0x00, 0x02};
+        assertEquals(List.of("Binary files differ"), engine.diff(bin1, bin2));
+
+        // 5. Large input exceeding line limit is refused safely without OOM
+        String largeOld = "a\n".repeat(5_500);
+        String largeNew = "b\n".repeat(5_500);
+        List<String> largeDiff = engine.diff(
+                largeOld.getBytes(StandardCharsets.UTF_8),
+                largeNew.getBytes(StandardCharsets.UTF_8)
+        );
+        assertEquals(1, largeDiff.size());
+        assertTrue(largeDiff.get(0).startsWith("Diff skipped:"));
+    }
 
 }

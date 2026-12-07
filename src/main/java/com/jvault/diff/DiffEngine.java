@@ -8,17 +8,40 @@ import java.util.List;
 
 public class DiffEngine {
 
+    private static final int MAX_DIFF_BYTES = 1_048_576; // 1 MB limit
+    private static final int MAX_DIFF_LINES = 5_000;     // Prevents O(m*n) memory blowup
+
     /**
      * Computes a unified-style line-by-line diff between oldBytes and newBytes using LCS.
-     * Returns formatted diff lines prefixed with "- ", "+ ", or "  " (context),
-     * or an empty list if contents are identical.
+     * Detects binary content (0x00 byte) and enforces size/line limits safely.
      */
     public List<String> diff(byte[] oldBytes, byte[] newBytes) {
-        List<String> oldLines = splitLines(oldBytes);
-        List<String> newLines = splitLines(newBytes);
+        byte[] safeOld = oldBytes == null ? new byte[0] : oldBytes;
+        byte[] safeNew = newBytes == null ? new byte[0] : newBytes;
+
+        if (Arrays.equals(safeOld, safeNew)) {
+            return Collections.emptyList();
+        }
+
+        // 1. Detect binary content (contains NUL byte 0x00)
+        if (isBinary(safeOld) || isBinary(safeNew)) {
+            return List.of("Binary files differ");
+        }
+
+        // 2. Guard against excessively large files before allocating the LCS matrix
+        if (safeOld.length > MAX_DIFF_BYTES || safeNew.length > MAX_DIFF_BYTES) {
+            return List.of("Diff skipped: file exceeds maximum diff size (" + MAX_DIFF_BYTES + " bytes)");
+        }
+
+        List<String> oldLines = splitLines(safeOld);
+        List<String> newLines = splitLines(safeNew);
 
         if (oldLines.equals(newLines)) {
             return Collections.emptyList();
+        }
+
+        if (oldLines.size() > MAX_DIFF_LINES || newLines.size() > MAX_DIFF_LINES) {
+            return List.of("Diff skipped: file exceeds maximum line limit (" + MAX_DIFF_LINES + " lines)");
         }
 
         int m = oldLines.size();
@@ -66,8 +89,18 @@ public class DiffEngine {
         return result;
     }
 
+    private boolean isBinary(byte[] bytes) {
+        int checkLimit = Math.min(bytes.length, 8192);
+        for (int i = 0; i < checkLimit; i++) {
+            if (bytes[i] == 0x00) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private List<String> splitLines(byte[] bytes) {
-        if (bytes == null || bytes.length == 0) {
+        if (bytes.length == 0) {
             return Collections.emptyList();
         }
         String text = new String(bytes, StandardCharsets.UTF_8).replace("\r\n", "\n");
