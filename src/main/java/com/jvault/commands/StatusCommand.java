@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Stream;
 import com.jvault.refs.RefManager;
+import java.nio.file.LinkOption;
 
 public class StatusCommand {
 
@@ -148,9 +149,10 @@ public class StatusCommand {
             List<Path> paths = walk
                     .filter(p -> !p.startsWith(repo.getJvaultDir()))
                     .toList();
-            for (Path path:paths){
-                if(Files.isSymbolicLink(path)){
-                    throw new UnsupportedOperationException("Symbolic links are not supported.");
+
+            for (Path path : paths) {
+                if (Files.isSymbolicLink(path)) {
+                    throw new UnsupportedOperationException("symbolic links are not supported.");
                 }
             }
 
