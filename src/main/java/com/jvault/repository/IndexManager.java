@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.TreeMap;
+import com.jvault.util.FileUtils;
 
 public class IndexManager {
     private final Repository repository;
@@ -34,7 +35,8 @@ public class IndexManager {
      * Saves the staging index map as formatted JSON into .jvault/index.
      */
     public void save(Map<String, String> index) throws IOException {
-        objectMapper.writeValue(repository.getIndexFile().toFile(), index);
+        byte[] jsonBytes = objectMapper.writeValueAsBytes(index);
+        FileUtils.writeBytesAtomically(repository.getIndexFile(), jsonBytes);
     }
 
     /**

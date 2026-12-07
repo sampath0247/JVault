@@ -6,6 +6,7 @@ import com.jvault.util.HashUtils;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import com.jvault.util.FileUtils;
 
 public class ObjectStore {
     private final Repository repository;
@@ -23,8 +24,7 @@ public class ObjectStore {
         Path objectPath = getObjectPath(hash);
 
         if (!Files.exists(objectPath)) {
-            Files.createDirectories(objectPath.getParent());
-            Files.write(objectPath, serialized);
+            FileUtils.writeBytesAtomically(objectPath, serialized);
         }
 
         return hash;
@@ -61,8 +61,7 @@ public class ObjectStore {
         Path objectPath = getObjectPath(hash);
 
         if (!Files.exists(objectPath)) {
-            Files.createDirectories(objectPath.getParent());
-            Files.write(objectPath, serialized);
+            FileUtils.writeBytesAtomically(objectPath, serialized);
         }
 
         return hash;
@@ -105,8 +104,7 @@ public class ObjectStore {
 
         // Deduplication: if identical content already exists, skip rewriting
         if (!Files.exists(objectPath)) {
-            Files.createDirectories(objectPath.getParent());
-            Files.write(objectPath, serialized);
+            FileUtils.writeBytesAtomically(objectPath, serialized);
         }
 
         return hash;

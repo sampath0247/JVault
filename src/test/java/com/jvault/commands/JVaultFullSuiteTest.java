@@ -295,5 +295,17 @@ class JVaultFullSuiteTest {
         IndexManager indexManager = new IndexManager(Repository.current());
         assertFalse(indexManager.load().containsKey("link.txt"));
     }
+    @Test
+    void testAtomicWritesLeaveNoTempFiles() throws Exception {
+        new InitCommand().execute();
+        Files.writeString(tempDir.resolve("Test.java"), "class Test {}\n");
+        new AddCommand().execute(List.of("Test.java"));
+        new CommitCommand().execute("Atomic write check");
+
+        try (var walk = Files.walk(tempDir.resolve(".jvault"))) {
+            boolean hasTempFiles = walk.anyMatch(p -> p.getFileName().toString().endsWith(".tmp"));
+            assertFalse(hasTempFiles, "No leftover .tmp files should remain in .jvault");
+        }
+    }
 
 }

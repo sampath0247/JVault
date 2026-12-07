@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
 import java.nio.file.Paths;
+import com.jvault.util.FileUtils;
 
 public class RefManager {
     private final Repository repository;
@@ -30,10 +31,9 @@ public class RefManager {
      */
     public void updateHeadToBranch(String branchName) throws IOException {
         resolveSafeBranchFile(branchName);
-        Files.writeString(
+        FileUtils.writeStringAtomically(
                 repository.getHeadFile(),
-                "ref: refs/heads/" + branchName + System.lineSeparator(),
-                StandardCharsets.UTF_8
+                "ref: refs/heads/" + branchName + System.lineSeparator()
         );
     }
 
@@ -41,10 +41,9 @@ public class RefManager {
      * Updates HEAD directly to a commit hash (detached HEAD state).
      */
     public void updateHeadDetached(String commitHash) throws IOException {
-        Files.writeString(
+        FileUtils.writeStringAtomically(
                 repository.getHeadFile(),
-                commitHash + System.lineSeparator(),
-                StandardCharsets.UTF_8
+                commitHash + System.lineSeparator()
         );
     }
 
@@ -102,7 +101,10 @@ public class RefManager {
         }
 
         Files.createDirectories(branchFile.getParent());
-        Files.writeString(branchFile, currentCommitHash + System.lineSeparator(), StandardCharsets.UTF_8);
+        FileUtils.writeStringAtomically(
+                branchFile,
+                currentCommitHash + System.lineSeparator()
+        );
     }
 
 
@@ -141,7 +143,10 @@ public class RefManager {
         if (head.startsWith("ref: ")) {
             Path branchFile = repository.getJvaultDir().resolve(head.substring(5).trim());
             Files.createDirectories(branchFile.getParent());
-            Files.writeString(branchFile, commitHash + System.lineSeparator(), StandardCharsets.UTF_8);
+            FileUtils.writeStringAtomically(
+                    branchFile,
+                    commitHash + System.lineSeparator()
+            );
         } else {
             updateHeadDetached(commitHash);
         }
