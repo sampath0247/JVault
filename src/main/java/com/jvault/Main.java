@@ -39,7 +39,7 @@ public class Main {
 
                 case "add" -> {
                     if (args.length < 2) {
-                        System.err.println("Usage: jvault add <file|directory>...");
+                        System.err.println("Usage: jvault add <path>...");
                         return 1;
                     }
                     List<String> targets = Arrays.asList(args).subList(1, args.length);
@@ -48,7 +48,7 @@ public class Main {
 
                 case "rm" -> {
                     if (args.length < 2) {
-                        System.err.println("Usage: jvault rm <file>...");
+                        System.err.println("Usage: jvault rm <path>...");
                         return 1;
                     }
                     List<String> targets = Arrays.asList(args).subList(1, args.length);
@@ -56,11 +56,11 @@ public class Main {
                 }
 
                 case "commit" -> {
-                    if (args.length < 2) {
-                        System.err.println("Usage: jvault commit \"<message>\"");
+                    String message = parseCommitMessage(args);
+                    if (message == null || message.isBlank()) {
+                        System.err.println("Usage: jvault commit -m \"<message>\"");
                         return 1;
                     }
-                    String message = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
                     new CommitCommand().execute(message);
                 }
 
@@ -75,7 +75,7 @@ public class Main {
 
                 case "checkout" -> {
                     if (args.length < 2) {
-                        System.err.println("Usage: jvault checkout <branch|commit-hash>");
+                        System.err.println("Usage: jvault checkout <branch|commit>");
                         return 1;
                     }
                     new CheckoutCommand().execute(args[1]);
@@ -140,8 +140,35 @@ public class Main {
         }
     }
 
+    /**
+     * Supports both `jvault commit -m "<message>"` (or `--message`) and positional `jvault commit "<message>"`.
+     */
+    private static String parseCommitMessage(String[] args) {
+        if (args.length < 2) {
+            return null;
+        }
+        if (args[1].equals("-m") || args[1].equals("--message")) {
+            if (args.length < 3) {
+                return null;
+            }
+            return String.join(" ", Arrays.copyOfRange(args, 2, args.length));
+        }
+        return String.join(" ", Arrays.copyOfRange(args, 1, args.length));
+    }
+
     private static void printUsage() {
         System.out.println("Usage: jvault <command> [args]");
-        System.out.println("Commands: init, add, rm, commit, log, status, branch, checkout, diff");
+        System.out.println();
+        System.out.println("Available commands:");
+        System.out.println("  jvault init");
+        System.out.println("  jvault add <path>...");
+        System.out.println("  jvault rm <path>...");
+        System.out.println("  jvault commit -m <message>");
+        System.out.println("  jvault status");
+        System.out.println("  jvault log");
+        System.out.println("  jvault branch [name]");
+        System.out.println("  jvault checkout <branch|commit>");
+        System.out.println("  jvault diff [--staged] [path]");
+        System.out.println("  jvault diff <commit1> <commit2>");
     }
 }
