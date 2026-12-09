@@ -109,6 +109,13 @@ jvault diff
 jvault diff --staged
 jvault diff main feature
 ```
+## Design Decisions & Trade-offs
+- **SHA-256 Object Hashing vs. Git's SHA-1:** JVault uses 64-character lowercase SHA-256 hashes (`<type> <size>\0<content>`) to avoid collision weaknesses while preserving deterministic content addressing.
+- **Uncompressed Objects vs. Zlib Compression:** Objects are stored uncompressed under `.jvault/objects/` so repository internals can be inspected directly during debugging, trading slightly higher disk usage for clarity.
+- **JSON Staging Index vs. Binary Index Format:** `.jvault/index` uses sorted JSON (`Jackson`) rather than a custom binary layout, keeping staging human-readable and simple to validate while enforcing atomic temp-file renames.
+- **Dynamic Programming LCS Diff vs. Myers Diff:** `DiffEngine` uses an $O(m \cdot n)$ LCS table guarded by a 1 MB / 5,000-line cap and binary (`0x00`) detection, prioritizing straightforward, predictable line alignment over worst-case memory optimization on massive files.
+- **Atomic Temp-Directory Checkouts:** `CheckoutCommand` materializes target blobs into `.jvault/checkout-tmp/` and backs up replaced tracked files before moving them into place, preventing half-applied working trees on failure.
+-
 
 ## Current Limitations (Not Yet Supported)
 To keep the core architecture focused and auditable, JVault intentionally does not yet support:
