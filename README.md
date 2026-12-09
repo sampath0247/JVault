@@ -1,101 +1,130 @@
 # JVault
 
-**JVault** is a lightweight, Git-inspired distributed version control system (VCS) implemented from scratch in Java 21. It tracks file revisions using SHA-256 content-addressable storage, immutable snapshot trees, JSON-backed staging, branching, safe checkouts, and an LCS line-by-line diff engine.
+**JVault** is a lightweight, Git-inspired distributed version control system implemented from scratch in Java 21. It tracks file revisions using SHA-256 content-addressable storage, immutable snapshot trees, atomic JSON-backed staging, branching, safe checkouts, and an LCS line-by-line diff engine.
 
 ## Why I Built JVault
-Modern version control tools like Git feel like magic until you build one yourself. I built JVault to deeply understand the internal data structures behind version control—specifically how content-addressable object stores deduplicate data, how directory snapshots are represented as Merkle-like trees, how commits form a directed acyclic graph (DAG) via parent pointers, and how line-level diffs are computed algorithmically.
+Modern version control tools like Git feel like magic until you build one yourself. I built JVault to deeply understand the internal data structures behind version control—specifically how content-addressable object stores deduplicate data, how directory snapshots form Merkle-like trees, how commits link into a directed acyclic graph (DAG), and how line-level diffs and atomic repository operations are engineered safely.
 
-## Features
-- **Repository Initialization (`init`):** Creates the `.jvault/` metadata structure (`objects/`, `refs/heads/main`, `HEAD`, `index`, `config`) without overwriting existing repositories.
-- **Content-Addressable Object Storage:** Hashes blobs, trees, and commits using SHA-256 and stores them in two-character sharded directories (`.jvault/objects/<2-hex>/<62-hex>`), automatically deduplicating identical files.
-- **Staging Area (`add`):** Recursively stages individual files, directories, and filenames with spaces into a formatted JSON `.jvault/index` while ignoring `.jvault/`.
-- **Snapshot Commits (`commit`):** Builds hierarchical `Tree` objects bottom-up from the staging index and creates immutable `Commit` objects linked via parent hashes, rejecting empty or unchanged commits.
-- **History & Status Inspection (`log`, `status`):** Walks commit ancestry from `HEAD` backward and compares `HEAD`, staging index, and working directory states to report staged, unstaged, and untracked changes.
-- **Branching & Safe Checkouts (`branch`, `checkout`):** Supports creating/listing branches, switching branches, and detached `HEAD` commit checkouts while blocking operations that would overwrite uncommitted or untracked files.
-- **Line-by-Line Diff Engine (`diff`):** Uses a Longest Common Subsequence (LCS) dynamic programming algorithm to compare working files vs. index, staged changes (`--staged`), and any two commits or branches.
+## Architecture (`Blob -> Tree -> Commit -> Ref`)
+JVault models every repository snapshot using four layered primitives inside `.jvault/`:
 
-## Technologies Used
-- **Language:** Java 21
-- **Build & Dependency Management:** Apache Maven
-- **Serialization:** Jackson Databind (`jackson-databind`) for JSON staging index persistence
-- **Cryptography:** Java `MessageDigest` (SHA-256)
-- **Testing:** JUnit 5 (`junit-jupiter`) & Maven Surefire
+1. **Blob (`Blob.java`):** Stores raw file bytes prefixed with `blob <size>\0`. Identical file contents always produce the same 64-character lowercase SHA-256 hash and are stored once under `.jvault/objects/<2-hex>/<62-hex>`.
+2. **Tree (`Tree.java`, `TreeEntry.java`):** Represents a directory snapshot by sorting entries (`blob <hash> <name>` for files and `tree <hash> <name>` for subdirectories) and hashing the serialized listing.
+3. **Commit (`Commit.java`):** Points to a root `Tree` hash, an optional `parent` commit hash, `author`, `timestamp`, and `message`.
+4. **Refs & `HEAD` (`RefManager.java`):** Named branches live as files in `.jvault/refs/heads/<branch>` containing a commit hash. `.jvault/HEAD` either points symbolically (`ref: refs/heads/main`) or stores a raw commit hash directly when in **detached `HEAD`** mode.
 
-## Architecture Diagram
 ```text
 Working Directory
        │
-       ▼  (jvault add)
-Staging Index (.jvault/index - JSON)
+       ▼  (jvault add / jvault rm)
+Staging Index (.jvault/index - atomic JSON)
        │
-       ▼  (jvault commit)
+       ▼  (jvault commit -m "...")
 Object Store (.jvault/objects/<xx>/<62-hex>)
- ├── Blob   ──► "blob <size>\0<raw-bytes>"
- ├── Tree   ──► "tree <size>\0<type> <hash> <name>\n..."
- └── Commit ──► "commit <size>\0tree: <hash>\nparent: <hash>\n..."
-       ▲
-       │
-Refs & HEAD (.jvault/HEAD -> refs/heads/main)
+  Blob ──► Tree ──► Commit ◄── Ref (refs/heads/main) ◄── HEAD
 ```
 
-## Installation Instructions
+## Features
+- **Repository Initialization (`init`):** Creates `.jvault/` metadata safely without overwriting existing repositories.
+- **Content-Addressable Object Store:** SHA-256 hashing with on-read integrity verification and atomic temp-file writes.
+- **Staging & Tracked Deletion (`add`, `rm`):** Recursively stages files/directories (including Unicode names and spaces) and removes tracked files via `jvault rm`.
+- **Snapshot Commits (`commit -m`):** Builds deterministic trees from `.jvault/index` and rejects empty or duplicate commits.
+- **History & Status Inspection (`log`, `status`):** Walks commit ancestry and compares `HEAD`, index, and working directory states (including detached `HEAD`).
+- **Branching & Atomic Checkouts (`branch`, `checkout`):** Safely switches branches or historical commits with conflict detection and rollback protection.
+- **Line-by-Line Diff Engine (`diff`):** LCS diff supporting working tree, `--staged`, and `<commit1> <commit2>` comparisons with binary (`0x00`) and large-file safeguards.
+
+## Technologies Used
+- **Java 21** (`<maven.compiler.release>21</maven.compiler.release>`)
+- **Apache Maven & Maven Wrapper (`mvnw` / `mvnw.cmd`)**
+- **Jackson Databind** (atomic JSON staging index)
+- **JUnit 5 & Maven Surefire** (automated test suite across 11 test classes)
+- **GitHub Actions** (CI testing on Linux & Windows)
+
+## Installation & Build Instructions
 ### Prerequisites
-- Java Development Kit (**JDK 21** or higher)
-- **Apache Maven 3.8+**
+- **JDK 21** or higher (no global Maven installation required—uses `./mvnw` / `mvnw.cmd`)
 
-### Clone & Build
+### Clone & Build Executable JAR
 ```bash
-git clone https://github.com<your-username>/JVault.git
+git clone https://github.com
 cd JVault
-mvn clean compile dependency:copy-dependencies
+./mvnw clean package
 ```
+*(On Windows Command Prompt, run `mvnw.cmd clean package` and use `jvault.cmd <command>`.)*
 
 ## CLI Commands & Examples
-*(Assuming `JV` alias points to `java -cp "target/classes;target/dependency/*" com.jvault.Main`)*
 
+### 1. Initialize, Stage, Commit & Inspect Status
 ```bash
-# 1. Initialize a new repository
 jvault init
-
-# 2. Stage files or entire directories
 jvault add Main.java
-jvault add .
-
-# 3. Check repository status
+jvault commit -m "Initial commit"
 jvault status
+```
+**Expected `jvault status` output (clean tree):**
+```text
+On branch main
 
-# 4. Commit staged snapshot
-jvault commit "Initial commit"
+Nothing to commit, working tree clean
+```
 
-# 5. View commit history
-jvault log
+### 2. Stage Modifications, Deletions & Untracked Files
+```bash
+jvault rm old_notes.txt
+jvault status
+```
+**Expected `jvault status` output with mixed changes:**
+```text
+On branch main
 
-# 6. Create, list, and switch branches
+Changes to be committed:
+  deleted:    old_notes.txt
+
+Changes not staged:
+  modified:   Main.java
+
+Untracked files:
+  scratch.txt
+```
+
+### 3. Branching & Detached `HEAD` Checkout
+```bash
+# Create and switch to a feature branch
 jvault branch feature
-jvault branch
 jvault checkout feature
 
-# 7. Compare changes (working dir, --staged, or two commits/branches)
+# Checkout a specific older commit (detached HEAD)
+jvault checkout 9e11bf04a8c12d34...
+jvault status
+# Output:
+# HEAD detached at 9e11bf0
+
+# Return to main
+jvault checkout main
+```
+
+### 4. Compare Changes (`diff`)
+```bash
 jvault diff
 jvault diff --staged
 jvault diff main feature
 ```
 
-## How Object Storage Works
-Every object stored in `.jvault/objects/` is prefixed with a canonical header (`<type> <byte-length>\0`) before computing its 64-character SHA-256 hash:
-- **Blobs** store raw file contents. Two identical files produce the exact same hash and share a single object file on disk.
-- **Trees** map sorted file and subdirectory names to `blob` and nested `tree` hashes, producing deterministic directory hashes.
-- **Commits** record a root `tree` hash, an optional `parent` commit hash, `author`, `timestamp`, and `message`.
+## Current Limitations (Not Yet Supported)
+To keep the core architecture focused and auditable, JVault intentionally does not yet support:
+- **Remote repositories** (`clone`, `fetch`, `pull`, `push`)
+- **Branch merging or rebasing** (`merge`, `rebase`, three-way conflict resolution)
+- **Zlib object compression** (objects are stored uncompressed for inspectability)
+- **`.jvaultignore` pattern rules** (only `.jvault/` itself is ignored automatically)
+- **Symbolic links** (explicitly rejected for safety)
+- **Executable/POSIX file permission bits** (blobs store raw content without mode metadata)
 
 ## Testing Instructions
-Run the automated JUnit 5 test suite using Maven:
+Run the full JUnit 5 test suite using the Maven Wrapper:
 ```bash
-mvn clean test
+./mvnw clean test
 ```
-Tests run inside isolated `@TempDir` directories and verify hashing, blob round-trips, repository initialization safety, staging, commits, branching, checkout overwrite protection, and LCS diffing.
+*(On Windows: `mvnw.cmd clean test`)*
 
-## Future Improvements
-- **Zlib Compression:** Compress stored objects with `DeflaterOutputStream` / `InflaterInputStream` to reduce disk usage.
-- **Three-Way Merge (`jvault merge`):** Implement common ancestor detection and automatic/conflict-marked branch merging.
-- **`.jvaultignore` Support:** Allow custom glob rules to exclude build artifacts and temporary files during `jvault add .` and `jvault status`.
--
+## License
+This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
